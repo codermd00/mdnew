@@ -492,3 +492,10 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue2);outline-offs
 @media(max-width:760px){.dc .bd{grid-template-columns:minmax(0,1fr);gap:8px}}
 .kl{display:grid;gap:3px}.kl a{display:flex;justify-content:space-between;gap:10px;color:inherit}.kl a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kl a small{color:var(--t3);white-space:nowrap}.kl a:hover span{color:var(--blue2)}
 @media(max-width:760px){.kl a{display:block;padding:2px 0}.kl a small{display:block}}
+
+/* Periods and their sales */
+.st table{width:100%;border-collapse:collapse;margin-top:6px}.st th{text-align:left;font-size:12.5px;font-weight:500;color:var(--t2);padding:6px 8px}.st td{padding:10px 8px;vertical-align:top;font-size:14.5px}
+.st th:first-child,.st td:first-child{padding-left:10px}.st td small{white-space:nowrap}.st td small,.se small{display:block;color:var(--t2);font-size:12px}.st tr.on td{background:var(--surface2)}.st tr.on td:first-child{border-radius:10px 0 0 10px}.st tr.on td:last-child{border-radius:0 10px 10px 0}
+.st .say{text-align:right;background:var(--surface2);border-radius:12px;padding:12px 16px;margin:8px 0 12px;font-size:14.5px}
+.se{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start;padding:6px 0;font-size:14.5px}.se.hd{color:var(--t2);font-size:12.5px;padding:0}.se input{width:100%}.se>span,.se>b{padding-top:9px}.se.hd>span{padding:0}
+@media(max-width:760px){.st td:first-child>span{white-space:normal!important}.st th,.st td{padding-inline:3px;font-size:13px}.st th{font-size:12px}.st td small{font-size:11.5px}.st th:first-child,.st td:first-child{padding-left:6px}}

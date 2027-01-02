@@ -304,11 +304,12 @@ export function outcomeOf(m: Model): Outcome {
 }
 
 /** internal = with the verdict, the plan comparison and the decision log; otherwise the text is ready to send to the client */
-export function reportText(m: Model, past: Past[], internal: boolean): string {
+export function reportText(m: Model, past: Past[], internal: boolean, sales?: string): string {
   const o = outcomeOf(m), a = m.primTotal, L: string[] = [], isMsg = m.prim === "messages", p = past[0];
   L.push(`تقرير ${m.c.name}`, `الفترة: ${dm(m.start)} إلى ${dm(m.end)}${m.ended ? "" : " (حتى الآن)"}`, "", ...(internal ? [`النتيجة: ${o.ar}`, ""] : []), `الصرف: ${usd(m.spent)} من ${usd(m.budget)}`);
   L.push(`${isMsg ? "الرسائل" : TYPE_AR[m.prim]}: ${int(a.results)} بتكلفة ${usd(a.cost)}${isMsg ? " للرسالة" : m.prim === "reach" ? " لكل 1000" : ""}`);
   if (o.results !== null) L.push(`${m.sale === "order" ? "الطلبات" : "الحجوزات"}: ${int(o.results)}${o.costEach ? `، تكلفة الواحد ${usd(o.costEach)}` : ""}${o.weeksLogged ? ` (${o.weeksLogged === 1 ? "أسبوع واحد مسجل" : `${int(o.weeksLogged)} أسابيع مسجلة`})` : ""}`);
+  if (internal && sales) L.push(sales);
   for (const [t, x] of Object.entries(m.byType) as [CampaignType, TypeTotal][]) if (t !== m.prim && x.spend >= 1) L.push(`${TYPE_AR[t]}: ${int(x.results)} مقابل ${usd(x.spend)}`);
   if (p && m.ended) {
     const c = ch(a.cost, p.cost), r = ch(a.results, p.results || null);

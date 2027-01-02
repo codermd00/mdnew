@@ -5,13 +5,15 @@ import { resolveGoal } from "@/lib/auto-goal";
 import { cprValue, TYPE_LABEL } from "@/lib/results";
 import { loadCampaigns } from "@/lib/campaigns";
 import { loadClientModel, loadModels } from "@/lib/plan-data";
-import { aggregate, choiceText, clientTasks, followStep, outcomeOf, reportText, stepHref, usd, suggestBudgets, dm, type BudgetItem, type Model, type Past } from "@/lib/plan";
+import { aggregate, choiceText, clientTasks, followStep, outcomeOf, reportText, stepHref, usd, suggestBudgets, dm, ltr, type BudgetItem, type Model, type Past } from "@/lib/plan";
 import ClientSteps from "@/components/ClientSteps";
 import PerformanceBar from "@/components/PerformanceBar";
 import SpendPanel from "@/components/SpendPanel";
 import CampaignList from "@/components/CampaignList";
 import AiPanel from "@/components/AiPanel";
 import { AdsJudge, ReviewForm } from "@/components/DecideStep";
+import SalesTable from "@/components/SalesTable";
+import { loadSales } from "@/lib/sales";
 import ReportStep from "@/components/ReportStep";
 
 export const dynamic = "force-dynamic";
@@ -55,7 +57,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
       {title(m.noPeriod ? "No period set" : `${m.start} → ${m.end}${m.ended ? " · Ended" : m.future ? " · Not started" : ` · Day ${m.dayNo} of ${m.len}`}`)}
       <ClientSteps id={c.id} on={step} notes={{ track: m.ended ? "Ended" : m.noPeriod ? "" : `Day ${m.dayNo}`, decide: m.ended || m.noPeriod ? "" : m.review?.choice ? "Done" : m.verdict.fresh ? `From ${dm(addDays(m.start, 3))}` : m.due === m.today ? "Today" : "Weekly", report: m.report ? "Saved" : m.ended ? "Needed" : "End of period" }} />
       {!ready && <div className="fnd bad" style={{ marginBottom: 14 }}><b>Run sql/030_plans.sql in Supabase</b></div>}
-      {step === "track" ? <TrackPart m={m} sb={sb} data={await loadCampaigns(sb, c, m.noPeriod ? null : m.start, m.noPeriod ? null : m.end, m.today, false)} /> : step === "decide" ? <DecidePart m={m} budgets={await loadBudgets(sb, m)} /> : <ReportPart m={m} past={past} c={c} />}
+      {step === "track" ? <TrackPart m={m} sb={sb} data={await loadCampaigns(sb, c, m.noPeriod ? null : m.start, m.noPeriod ? null : m.end, m.today, false)} /> : step === "decide" ? <DecidePart m={m} budgets={await loadBudgets(sb, m)} /> : <ReportPart m={m} past={past} c={c} sales={await loadSales(sb, m, past)} />}
     </>
   );
 }
@@ -218,7 +220,7 @@ function DecidePart({ m, budgets }: { m: Model; budgets: BudgetItem[] }) {
           ))}
         </div>
         <div className="col">
-          {idle ? null : <ReviewForm key={m.due} clientId={m.c.id} ask={m.prim === "messages" && !m.hasOrders && m.plan?.goal !== "messages" && m.start <= m.ref ? { store: m.sale === "order", msgs: m.msgs7, goal: m.resultRate, from: dm(ask.from), to: dm(ask.to) } : null} initial={{ bookings: m.review?.bookings != null ? String(m.review.bookings) : "", choice: m.review?.choice || "", reason: m.review?.reason || "" }} />}
+          {idle ? null : <ReviewForm key={m.due} clientId={m.c.id} ask={m.prim === "messages" && !m.hasOrders && m.start <= m.ref ? { store: m.sale === "order", msgs: m.msgs7, goal: m.plan?.goal === "messages" ? null : m.resultRate, from: dm(ask.from), to: dm(ask.to) } : null} initial={{ bookings: m.review?.bookings != null ? String(m.review.bookings) : "", choice: m.review?.choice || "", reason: m.review?.reason || "" }} />}
           {!m.noPeriod && <AdsJudge clientId={m.c.id} target={m.target} type={m.prim} />}
         </div>
       </div>
@@ -228,10 +230,10 @@ function DecidePart({ m, budgets }: { m: Model; budgets: BudgetItem[] }) {
   );
 }
 
-function ReportPart({ m, past, c }: { m: Model; past: Past[]; c: any }) {
+function ReportPart({ m, past, c, sales }: { m: Model; past: Past[]; c: any; sales: Awaited<ReturnType<typeof loadSales>> }) {
   if (m.noPeriod || m.future) return <div className="panel empty"><b>No period to report yet</b></div>;
   const o = outcomeOf(m);
-  const rows = [{ from: m.start, to: m.ended ? m.end : m.today, spend: m.spent, results: m.primTotal.results, cost: m.primTotal.cost }, ...past];
+  const now = sales.rows[0], line = now?.revenue != null ? `المبيعات: ${usd(now.revenue)}${now.roas !== null ? `، والعائد ${ltr(now.roas.toFixed(1) + "x")}` : ""}` : "";
   const phone = c.contact_channel === "whatsapp" ? String(c.contact_handle || "").replace(/\D/g, "") : "";
   return (
     <div className="two">
@@ -240,15 +242,10 @@ function ReportPart({ m, past, c }: { m: Model; past: Past[]; c: any }) {
           <small>{m.ended ? "Period result" : "Result so far"}</small><h2>{o.title}</h2>
           {o.checks.map((k) => <div className="cx" key={k.t}><span className={`chip sm ${k.ok === null ? "mute" : k.ok ? "ok" : "bad"}`}>{k.ok === null ? "Missing" : k.ok ? "Met" : "Missed"}</span><span><b>{k.t}</b><small>{k.d}</small></span></div>)}
         </div>
-        <div className="panel">
-          <h3>Periods compared</h3>
-          <table className="bt"><thead><tr><th>Period</th><th>Spend</th><th>{TYPE_LABEL[m.prim]}</th><th>Cost</th></tr></thead>
-            <tbody>{rows.map((r, i) => <tr key={r.from}><td>{r.from.slice(5)} → {r.to.slice(5)}{i === 0 && <span className="sm"> · {m.ended ? "this" : "so far"}</span>}</td><td>{money(r.spend)}</td><td>{Math.round(r.results).toLocaleString("en-US")}</td><td>{costText(m.prim, r.cost)}</td></tr>)}</tbody></table>
-          {!past.length && <div className="sub" style={{ marginTop: 8 }}>No earlier period saved</div>}
-        </div>
+        <SalesTable clientId={m.c.id} rows={sales.rows} ready={sales.ready} label={TYPE_LABEL[m.prim]} costs={sales.rows.map((r) => costText(m.prim, r.cost))} store={m.sale === "order"} />
         {m.ended && <Link className="btn pri" style={{ justifyContent: "center" }} href={stepHref(m.c.id, "plan")}>Start the next period</Link>}
       </div>
-      <ReportStep clientId={m.c.id} text={reportText(m, past, false)} internal={reportText(m, past, true)} initialNote={m.report?.note || ""} saved={m.report ? m.report.updated_at.slice(0, 10) : ""} ended={m.ended} whatsapp={phone.length >= 8 ? phone : ""} />
+      <ReportStep clientId={m.c.id} text={reportText(m, past, false)} internal={reportText(m, past, true, line)} initialNote={m.report?.note || ""} saved={m.report ? m.report.updated_at.slice(0, 10) : ""} ended={m.ended} whatsapp={phone.length >= 8 ? phone : ""} />
     </div>
   );
 }

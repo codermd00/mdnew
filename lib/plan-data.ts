@@ -45,7 +45,7 @@ export async function loadClientModel(sb: SupabaseClient, clientId: string): Pro
   const ids = [...typeOf.keys()];
   if (!ids.length) return { m: first, past: [], ready };
   const rows = await fetchAll<any>((a, b) => sb.from("insights_range").select("entity_id,date_from,date_to,spend,results,synced_at").eq("level", "campaign").in("entity_id", ids)
-    .gte("date_from", addDays(first.start, -130)).order("synced_at", { ascending: false }).order("id", { ascending: false }).range(a, b) as any);
+    .gte("date_from", addDays(first.start, -215)).order("synced_at", { ascending: false }).order("id", { ascending: false }).range(a, b) as any);
   const latest = new Map<string, any>(); // newest row per campaign and period
   for (const r of rows) { const k = r.entity_id + r.date_from; if (!latest.has(k)) latest.set(k, r); }
   const sumFor = (from: string) => {
@@ -62,7 +62,7 @@ export async function loadClientModel(sb: SupabaseClient, clientId: string): Pro
     const p = s.t[m.prim] || { spend: 0, results: 0 };
     past.push({ from, to: s.to, spend: Object.values(s.t).reduce((q, x) => q + x!.spend, 0), results: p.results, cost: cprValue(m.prim, p.spend, p.results) });
     edge = from;
-    if (past.length === 3) break;
+    if (past.length === 6) break;
   }
   return { m, past, ready };
 }

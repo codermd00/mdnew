@@ -7,7 +7,7 @@ import { adVerdict, CHOICES } from "@/lib/plan";
 import { TYPE_LABEL, type CampaignType } from "@/lib/results";
 
 /** Numbers only the client knows, then the decision */
-export function ReviewForm({ clientId, ask, initial }: { clientId: string; ask: { store: boolean; msgs: number; from: string; to: string; goal: number } | null; initial: { bookings: string; choice: string; reason: string } }) {
+export function ReviewForm({ clientId, ask, initial }: { clientId: string; ask: { store: boolean; msgs: number; from: string; to: string; goal: number | null } | null; initial: { bookings: string; choice: string; reason: string } }) {
   const router = useRouter();
   const [f, setF] = useState(initial);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -26,8 +26,8 @@ export function ReviewForm({ clientId, ask, initial }: { clientId: string; ask: 
           <p className="ar" dir="rtl" style={{ textAlign: "right", margin: "4px 0 10px" }}>{ask.store ? "كم طلب شراء جاء من رسائل الصفحة" : "كم شخصًا جاء من الإعلانات وحجز في المكان"} من <bdi>{ask.from}</bdi> إلى <bdi>{ask.to}</bdi>؟</p>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <input type="number" min="0" step="1" inputMode="numeric" aria-label={ask.store ? "Orders" : "Bookings"} style={{ width: 120 }} value={f.bookings} onChange={(e) => setF({ ...f, bookings: e.target.value })} />
-            <button className="btn" disabled={pending || !f.bookings.trim()} onClick={() => save(false)}>Update decision</button>
-            <small style={{ color: "var(--t2)" }}>from {ask.msgs.toLocaleString("en-US")} messages{f.bookings.trim() && ask.msgs > 0 ? ` = ${Math.round((Number(f.bookings) / ask.msgs) * 100)}%` : ""} · goal {Math.round(ask.goal * 100)}%</small>
+            <button className="btn" disabled={pending || !f.bookings.trim()} onClick={() => save(false)}>{ask.goal === null ? "Save" : "Update decision"}</button>
+            <small style={{ color: "var(--t2)" }}>from {ask.msgs.toLocaleString("en-US")} messages{f.bookings.trim() && ask.msgs > 0 ? ` = ${Math.round((Number(f.bookings) / ask.msgs) * 100)}%` : ""}{ask.goal === null ? "" : ` · goal ${Math.round(ask.goal * 100)}%`}</small>
           </div>
         </>
       )}

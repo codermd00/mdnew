@@ -98,3 +98,25 @@ export async function hideTask(clientId: string, kind: string): Promise<R> {
   revalidatePath("/overview");
   return error ? { ok: false, message: noTable(error.message) } : { ok: true, message: "" };
 }
+
+/** Sales of each period: a typed total for the earlier ones, the days before the weekly entries for the open one */
+export async function saveSales(i: { clientId: string; rows: { from: string; open: boolean; count: string; price: string }[] }): Promise<R> {
+  const sb = await user();
+  if (!sb) return { ok: false, message: "Unauthorized" };
+  const out: any[] = [];
+  for (const r of i.rows.slice(0, 12)) {
+    const count = r.count.trim() === "" ? null : Number(r.count), price = r.price.trim() === "" ? null : Number(r.price);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.from)) return { ok: false, message: "Wrong period" };
+    if (count !== null && !(Number.isInteger(count) && count >= 0)) return { ok: false, message: "Use whole numbers for the count" };
+    if (price !== null && !(price >= 0)) return { ok: false, message: "Use a number for the average" };
+    out.push({ client_id: i.clientId, period_start: r.from, ...(r.open ? { extra: count } : { sold: count }), price: price || null, updated_at: new Date().toISOString() });
+  }
+  // the open period and the closed ones carry different columns, so they are saved apart
+  for (const part of [out.filter((r) => !("sold" in r)), out.filter((r) => "sold" in r)]) {
+    if (!part.length) continue;
+    const { error } = await sb.from("client_sales").upsert(part, { onConflict: "client_id,period_start" });
+    if (error) return { ok: false, message: /client_sales|schema cache/i.test(error.message) ? "Run sql/034_sales.sql in Supabase first" : error.message };
+  }
+  refresh(i.clientId);
+  return { ok: true, message: "Sales saved" };
+}
