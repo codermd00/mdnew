@@ -242,7 +242,7 @@ function ReportPart({ m, past, c, sales }: { m: Model; past: Past[]; c: any; sal
           <small>{m.ended ? "Period result" : "Result so far"}</small><h2>{o.title}</h2>
           {o.checks.map((k) => <div className="cx" key={k.t}><span className={`chip sm ${k.ok === null ? "mute" : k.ok ? "ok" : "bad"}`}>{k.ok === null ? "Missing" : k.ok ? "Met" : "Missed"}</span><span><b>{k.t}</b><small>{k.d}</small></span></div>)}
         </div>
-        <SalesTable clientId={m.c.id} rows={sales.rows} ready={sales.ready} label={TYPE_LABEL[m.prim]} costs={sales.rows.map((r) => costText(m.prim, r.cost))} store={m.sale === "order"} />
+        <SalesTable clientId={m.c.id} rows={sales.rows} ready={sales.ready} label={TYPE_LABEL[m.prim]} costs={sales.rows.map((r) => costText(m.prim, r.cost))} store={m.sale === "order"} msgs={m.prim === "messages"} />
         {m.ended && <Link className="btn pri" style={{ justifyContent: "center" }} href={stepHref(m.c.id, "plan")}>Start the next period</Link>}
       </div>
       <ReportStep clientId={m.c.id} text={reportText(m, past, false)} internal={reportText(m, past, true, line)} initialNote={m.report?.note || ""} saved={m.report ? m.report.updated_at.slice(0, 10) : ""} ended={m.ended} whatsapp={phone.length >= 8 ? phone : ""} />

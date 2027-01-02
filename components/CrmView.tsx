@@ -19,11 +19,11 @@ const ago = (iso: string | null) => {
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   return m < 1 ? "Now" : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 };
-const RANGES = [["today", "Today"], ["7", "7 days"], ["30", "30 days"], ["period", "Period"]] as const;
+const RANGES = [["today", "Today"], ["7", "7 days"], ["30", "30 days"], ["period", "This period"]] as const;
 
 export default function CrmView(p: {
   clients: { id: string; name: string }[]; client: { id: string; name: string } | null;
-  range: string; from: string; to: string; orders: OrderRow[]; gov: GovRow[]; days: DayRow[]; kpi: Kpi | null;
+  range: string; from: string; to: string; crmStart: string; period: string; periods: { from: string; to: string }[]; sales: { revenue: number; sold: number; roas: number | null } | null; orders: OrderRow[]; gov: GovRow[]; days: DayRow[]; kpi: Kpi | null;
   health: Health; govSpendNote: string; sync: { lastOk: string | null; failed: string };
 }) {
   const router = useRouter();
@@ -32,7 +32,8 @@ export default function CrmView(p: {
   const [open, setOpen] = useState(false);
   const [metric, setMetric] = useState<"orders" | "cost" | "spend">("orders");
   const [, start] = useTransition();
-  const go = (client: string, range: string) => { writeCid(client); router.push(`/crm?client=${client}&range=${range}`); };
+  const go = (client: string, range: string, period = "") => { writeCid(client); router.push(`/crm?client=${client}&range=${range}${period ? `&period=${period}` : ""}`); };
+  const dm = (d: string) => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 
   const shown = useMemo(() => p.orders.filter((o) =>
     (!filter || (o.governorate || UNKNOWN_GOV) === filter) && (!q || o.phone.includes(q) || o.address.includes(q))), [p.orders, filter, q]);
@@ -111,7 +112,8 @@ export default function CrmView(p: {
           <select value={p.client.id} onChange={(e) => go(e.target.value, p.range)}>
             {p.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          {RANGES.map(([k, l]) => <span key={k} className={`btab ${p.range === k ? "on" : ""}`} onClick={() => go(p.client!.id, k)}>{l}</span>)}
+          {RANGES.map(([k, l]) => <span key={k} className={`btab ${p.range === k && !p.period ? "on" : ""}`} onClick={() => go(p.client!.id, k)}>{l}</span>)}
+          {p.periods.length > 0 && <select aria-label="Earlier periods" value={p.period} onChange={(e) => go(p.client!.id, "period", e.target.value)}><option value="">Earlier periods</option>{p.periods.map((x) => <option key={x.from} value={x.from}>{dm(x.from)} → {dm(x.to)}</option>)}</select>}
         </div>
       </div>
 
@@ -122,10 +124,13 @@ export default function CrmView(p: {
         </div>
       )}
 
+      {p.crmStart > p.from && p.range === "period" && <div className="fnd warn" style={{ marginBottom: 12 }}><b>{p.crmStart > p.to ? "No CRM data for this period" : "CRM data is not complete for this period"}</b><div className="ar" dir="rtl">بدأ تسجيل الطلبات في CRM يوم <bdi>{dm(p.crmStart)}</bdi>، وما قبله غير محفوظ.</div></div>}
+
       {p.kpi && (
-        <div className="kpis" style={{ gridTemplateColumns: "repeat(4,minmax(0,1fr))" }}>
+        <div className="kpis crm">
           <div className="kpi"><div className="l">Orders (CRM)</div><div className="v">{num(p.kpi.orders)}</div><div className="n">IG: {num(p.kpi.ig)} · FB: {num(p.kpi.fb)}</div></div>
           <div className="kpi"><div className="l">Meta messages</div><div className="v">{p.kpi.hasMsgCampaigns ? num(p.kpi.metaMsgs) : "—"}</div><div className="n">CRM: {num(p.kpi.convs)}</div></div>
+          {p.sales && <div className="kpi"><div className="l">Sales</div><div className="v">${num(p.sales.revenue)}</div><div className="n">{num(p.sales.sold)} sold{p.sales.roas !== null ? ` · ROAS ${p.sales.roas >= 10 ? p.sales.roas.toFixed(0) : p.sales.roas.toFixed(1)}x` : ""}</div></div>}
           <div className="kpi"><div className="l">Meta leads</div><div className="v">{p.kpi.hasMsgCampaigns ? num(p.kpi.metaLeads) : "—"}</div><div className="n">{p.kpi.costLead !== null ? `CPL ${money(p.kpi.costLead)}` : ""}</div></div>
           <div className="kpi"><div className="l">Order rate</div><div className="v">{p.kpi.rate !== null ? p.kpi.rate.toFixed(1) + "%" : "—"}</div></div>
         </div>

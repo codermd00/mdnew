@@ -36,7 +36,7 @@ export default function Sidebar({ clients }: { clients: { id: string; name: stri
   useEffect(() => {
     if (fresh.current) {
       fresh.current = false;
-      if (linked && path.startsWith("/performance")) setCid(linked);   // following one client: a refresh stays on it
+      if (linked && (path.startsWith("/performance") || path.startsWith("/crm"))) setCid(linked);   // following one client: a refresh stays on it
       else if (linked) {   // refreshed on a client link: drop it and show All
         const rest = new URLSearchParams(window.location.search); rest.delete("client"); rest.delete("period");
         router.replace(path + (rest.toString() ? "?" + rest.toString() : ""));

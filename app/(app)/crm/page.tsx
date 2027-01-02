@@ -3,10 +3,22 @@ import CrmView, { type OrderRow, type GovRow, type DayRow, type Health } from "@
 import { addDays, todayStr } from "@/lib/dates";
 import { fetchAll } from "@/lib/fetchall";
 import { metaRegionToGov, UNKNOWN_GOV } from "@/lib/governorates";
+import { loadClientModel } from "@/lib/plan-data";
+import { loadSales } from "@/lib/sales";
 
 export const dynamic = "force-dynamic";
 
-export default async function CrmPage({ searchParams }: { searchParams: { client?: string; range?: string } }) {
+/** Spend per region of one period. Every synced day keeps its own copy of the period, so only the newest copy counts. */
+async function regionSpend(sb: ReturnType<typeof createServerSupabase>, ids: string[], from: string): Promise<{ key: string; spend: number }[]> {
+  const q = () => sb.from("insights_breakdown").select("entity_id,key,spend,date_to,synced_at").eq("level", "campaign").eq("dimension", "region").eq("date_from", from).in("entity_id", ids);
+  const { data: last } = await q().order("date_to", { ascending: false }).limit(1);
+  if (!last?.[0]) return [];
+  const all = await fetchAll<any>((a, b) => q().gte("date_to", addDays(last[0].date_to, -2)).order("date_to", { ascending: false }).order("synced_at", { ascending: false }).order("id").range(a, b) as any);
+  const seen = new Set<string>();
+  return all.filter((r) => { const k = r.entity_id + r.key; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+export default async function CrmPage({ searchParams }: { searchParams: { client?: string; range?: string; period?: string } }) {
   const sb = createServerSupabase();
   const today = todayStr();
   const [{ data: clients }, { data: extraAccts }] = await Promise.all([
@@ -42,7 +54,7 @@ export default async function CrmPage({ searchParams }: { searchParams: { client
     })(),
   };
 
-  if (!client) return <CrmView clients={[]} client={null} range="period" from="" to="" orders={[]} gov={[]} days={[]} kpi={null} health={health} govSpendNote="" sync={{ lastOk: null, failed: "" }} />;
+  if (!client) return <CrmView clients={[]} client={null} range="period" periods={[]} period="" sales={null} crmStart="" from="" to="" orders={[]} gov={[]} days={[]} kpi={null} health={health} govSpendNote="" sync={{ lastOk: null, failed: "" }} />;
 
   // نطاق التاريخ
   const range = ["today", "7", "30", "period"].includes(searchParams.range || "") ? (searchParams.range as string) : "period";
@@ -52,6 +64,12 @@ export default async function CrmPage({ searchParams }: { searchParams: { client
   else if (range === "7") from = addDays(today, -6);
   else if (range === "30") from = addDays(today, -29);
   if (range !== "period") to = today;
+  // earlier periods: the same list and the same sales as on the Report
+  const [x, { data: firstOrder }] = await Promise.all([loadClientModel(sb, client.id), sb.from("crm_orders").select("day").eq("client_id", client.id).order("day").limit(1)]);
+  const rows = x && !x.m.noPeriod ? (await loadSales(sb, x.m, x.past)).rows : [], crmStart: string = firstOrder?.[0]?.day || "";
+  const old = range === "period" ? rows.find((r) => !r.now && r.from === searchParams.period) : undefined;
+  if (old) { from = old.from; to = old.to; }
+  const line = range === "period" ? old || rows.find((r) => r.now) : undefined;
 
   const { data: camps } = await sb.from("campaigns").select("id,type").eq("client_id", client.id);
   const msgIds = (camps || []).filter((k: any) => k.type === "messages").map((k: any) => k.id);
@@ -66,7 +84,7 @@ export default async function CrmPage({ searchParams }: { searchParams: { client
       ? fetchAll<any>((a, b) => sb.from("insights_daily").select("day,spend,results,leads").eq("level", "campaign").in("entity_id", msgIds).gte("day", from).lte("day", to).range(a, b) as any)
       : Promise.resolve([] as any[]),
     msgIds.length && client.period_start && range === "period"
-      ? fetchAll<any>((a, b) => sb.from("insights_breakdown").select("key,spend").eq("level", "campaign").eq("dimension", "region").eq("date_from", client.period_start).in("entity_id", msgIds).range(a, b) as any)
+      ? regionSpend(sb, msgIds, from)
       : Promise.resolve([] as any[]),
   ]);
 
@@ -113,7 +131,8 @@ export default async function CrmPage({ searchParams }: { searchParams: { client
     <CrmView
       clients={list.map((c) => ({ id: c.id, name: c.name }))}
       client={{ id: client.id, name: client.name }}
-      range={range} from={from} to={to}
+      range={range} from={from} to={to} crmStart={crmStart} period={old?.from || ""} periods={rows.filter((r) => !r.now).map((r) => ({ from: r.from, to: r.to }))}
+      sales={line && line.revenue !== null ? { revenue: line.revenue, sold: line.sold || 0, roas: line.roas } : null}
       orders={orders.slice(0, 300).map((o: any): OrderRow => ({ id: o.id, phone: o.phone, day: o.day, address: o.address || "", governorate: o.governorate || "", adId: o.ad_id || "" }))}
       gov={gov} days={days} kpi={kpi} health={health} sync={sync}
       govSpendNote={range !== "period" ? "" : unmappedSpend > 0.5 ? `Unmatched spend: $${unmappedSpend.toFixed(2)}` : ""}

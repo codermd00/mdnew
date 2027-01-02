@@ -9,7 +9,7 @@ const int = (v: number) => Math.round(v).toLocaleString("en-US");
 const dm = (d: string) => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 
 /** Periods side by side: spend, results, sales and what each dollar returned */
-export default function SalesTable({ clientId, rows, label, costs, store, ready }: { clientId: string; rows: SalesRow[]; label: string; costs: string[]; store: boolean; ready: boolean }) {
+export default function SalesTable({ clientId, rows, label, costs, store, msgs, ready }: { clientId: string; rows: SalesRow[]; label: string; costs: string[]; store: boolean; msgs: boolean; ready: boolean }) {
   const router = useRouter();
   const [edit, setEdit] = useState(false);
   const [f, setF] = useState<Record<string, { count: string; price: string }>>({});
@@ -30,6 +30,7 @@ export default function SalesTable({ clientId, rows, label, costs, store, ready 
     if (r.ok) { setEdit(false); router.refresh(); }
   });
   const period = (r: SalesRow) => <><span style={{ whiteSpace: "nowrap" }}>{dm(r.from)} → {dm(r.to)}</span>{r.now && <small>{r.open ? "so far" : "this period"}</small>}</>;
+  const partial = (r: SalesRow) => !!r.note && r.note !== "from CRM";
   const what = store ? "Orders" : "Bookings";
   return (
     <div className="panel st">
@@ -49,12 +50,15 @@ export default function SalesTable({ clientId, rows, label, costs, store, ready 
           <div className="acts" style={{ justifyContent: "flex-start", marginTop: 12 }}><button className="btn pri" disabled={pending} onClick={save}>{pending ? "…" : "Save sales"}</button><button className="btn" disabled={pending} onClick={() => setEdit(false)}>Cancel</button></div>
         </>
       ) : (
-        <table><thead><tr><th>Period</th><th>Spend</th><th>{label}</th><th>Sales</th><th>ROAS</th></tr></thead>
+        <table><thead><tr><th>Period</th><th>Spend</th><th>{label}</th><th>{what}</th><th>Sales</th><th>ROAS</th></tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={r.from} className={r.now ? "on" : ""}>
               <td>{period(r)}</td><td>{usd(r.spend)}</td>
               <td>{int(r.results)}<small>{costs[i]}</small></td>
-              <td>{r.sold === null ? "—" : <>{r.revenue === null ? int(r.sold) : usd(r.revenue)}<small>{r.revenue === null ? what.toLowerCase() : `${int(r.sold)} ${what.toLowerCase()}`}</small></>}{r.sold !== null && r.note && r.note !== "from CRM" && <small>{r.note}</small>}</td>
+              <td>{r.sold === null ? "—" : int(r.sold)}
+                {/* a part of the days cannot be set against the messages and spend of all of them */}
+                {r.sold !== null && (partial(r) ? <small>{r.note}</small> : r.sold > 0 && <>{msgs && r.results > 0 && <small>{((r.sold / r.results) * 100).toFixed(1)}%</small>}<small>{usd(r.spend / r.sold)} each</small></>)}</td>
+              <td>{r.revenue === null ? "—" : usd(r.revenue)}</td>
               <td><b>{r.roas === null ? "—" : `${r.roas >= 10 ? r.roas.toFixed(0) : r.roas.toFixed(1)}x`}</b></td>
             </tr>
           ))}</tbody></table>
