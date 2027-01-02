@@ -1,6 +1,6 @@
 // Plan -> Track -> Decide -> Report: calculations only (no database, no UI). Used by the pages, the Telegram brief and the forms.
 import { addDays, diffDays, maxDate, minDate } from "./dates";
-import { cprValue, type CampaignType } from "./results";
+import { cprValue, TYPE_LABEL, type CampaignType } from "./results";
 
 export type GoalKind = "bookings" | "orders" | "messages" | "awareness";
 export type Alloc = { messages: number; engagement: number; reach: number; visit: number; sales?: number; tested: number };
@@ -76,7 +76,9 @@ export function aggregate(rows: Daily[], from: string, to: string, type?: Campai
 }
 
 export type FunnelStep = { key: "cpm" | "ctr" | "conv" | "rate" | "show"; title: string; ar: string; sub: string; value: number | null; money?: boolean; change: number | null; goodUp?: boolean; goal?: number; state: "bad" | "warn" | "ok" | "none"; fix: string };
-export type Verdict = { k: "stop" | "end" | "future" | "wait" | "creative" | "audience" | "offer" | "need" | "reply" | "scale" | "cut" | "hold"; title: string; why: string; act: string };
+/** One number of the decision: label, value, a small note */
+export type Num = [string, string, string?];
+export type Verdict = { k: "stop" | "end" | "future" | "wait" | "creative" | "audience" | "offer" | "need" | "reply" | "scale" | "cut" | "hold"; title: string; why: string; act: string; short?: string; nums?: Num[]; fresh?: boolean };
 export type Week = Agg & { i: number; from: string; to: string; open: boolean; all: number; change: number | null };
 export type Pace = "over" | "under" | "ok" | null;
 
@@ -99,7 +101,7 @@ export type Model = {
   today: string; ref: string; rateFrom: string; rateParts: RatePart[]; spent: number; rate: number; projected: number; allowed: number; pace: Pace;
   prim: CampaignType; primTotal: TypeTotal & { cost: number | null }; byType: Partial<Record<CampaignType, TypeTotal>>; target: number | null; baseline: number | null;
   cur: Agg; prev: Agg; sale: "visit" | "order"; hasOrders: boolean; results7: number | null; msgs7: number; resultRate: number; ownRate: number | null;
-  reviewDay: number; due: string; review: Review | null; lastReview: Review | null; reviews: Review[]; report: Report | null;
+  compare: boolean; nextDue: string; early: boolean; reviewDay: number; due: string; review: Review | null; lastReview: Review | null; reviews: Review[]; report: Report | null;
   points: { n: number; text: string; day: string; share: number; spent: number | null; planned: number }[];
   weeks: Week[]; funnel: FunnelStep[]; verdict: Verdict; light: "red" | "amber" | "green";
 };
@@ -152,12 +154,16 @@ export function buildModel(c: PlanClient, o: { plans: Plan[]; reviews: Review[];
   const baseline = before.results >= 20 ? before.cost : around.cost;
   const limit = Number(c.alert_limits?.[prim]) || null;
   const target = limit || (prim === "messages" && plan?.target_cost ? Number(plan.target_cost) : null) || baseline;
-  const cur = aggregate(rows, addDays(ref, -6), ref, prim), prev = aggregate(rows, addDays(ref, -13), addDays(ref, -7), prim);
+  // only days of this period: a new period is not judged on the one before it
+  const cur = aggregate(rows, rFrom, ref, prim), prevFrom = maxDate(addDays(rFrom, -7), start);
+  const compare = diffDays(prevFrom, rFrom) >= 3; // the week before counts only when it is inside this period too
+  const prev = compare ? aggregate(rows, prevFrom, addDays(rFrom, -1), prim) : aggregate([], start, start, prim);
 
   const reviewDay = plan ? Number(plan.review_day) : (o.index || 0) % 5;
-  const due = addDays(today, -((dow(today) - reviewDay + 7) % 7));
+  // before the first review day of a period, a saved decision is kept under its first day
+  const lastDue = addDays(today, -((dow(today) - reviewDay + 7) % 7)), nextDue = addDays(lastDue, 7), early = !noPeriod && lastDue < start, due = early ? start : lastDue;
   const reviews = o.reviews.filter((w) => w.client_id === c.id).sort((a, b) => (a.due < b.due ? 1 : -1));
-  const review = reviews.find((w) => w.due === due) || null, lastReview = reviews.find((w) => w.due < due && !!w.choice) || null;
+  const review = reviews.find((w) => w.due === due) || null, lastReview = reviews.find((w) => w.due < due && w.due >= start && !!w.choice) || null;
 
   const ordersIn = (a: string, b: string) => sum(c.orders.filter((x) => x.day >= a && x.day <= b), (x) => x.n);
   // a service is booked by coming to the place (one number), a store sells through the page's messages
@@ -165,7 +171,9 @@ export function buildModel(c: PlanClient, o: { plans: Plan[]; reviews: Review[];
   const sale: Model["sale"] = plan?.goal === "orders" ? "order" : plan?.goal === "bookings" ? "visit" : inCrm ? "order" : "visit";
   const hasOrders = sale === "order" && inCrm; // counted by itself from the CRM page
   const logged = !hasOrders && review?.bookings != null;
-  const results7 = logged ? Number(review!.bookings) : hasOrders ? ordersIn(addDays(ref, -6), ref) : null, msgs7 = logged ? Number(review!.msgs) || cur.results : cur.results; // a logged number belongs to its own 7 days
+  const results7 = logged ? Number(review!.bookings) : hasOrders ? ordersIn(start, upTo) : null;
+  // a logged number belongs to its own days; CRM orders are counted from the start of the period until now, exactly as on the CRM page
+  const msgs7 = logged ? Number(review!.msgs) || cur.results : hasOrders ? aggregate(rows, start, upTo, "messages").results : cur.results;
   const oldMsgs = aggregate(rows, addDays(ref, -66), addDays(ref, -7), "messages").results, oldOrders = ordersIn(addDays(ref, -66), addDays(ref, -7));
   const seen = oldMsgs >= 50 ? oldOrders / oldMsgs : 0;
   const ownRate = hasOrders && seen > 0 && seen <= 0.8 ? seen : null; // more orders than messages: they came from elsewhere, not a usable rate
@@ -182,12 +190,12 @@ export function buildModel(c: PlanClient, o: { plans: Plan[]; reviews: Review[];
   const base = {
     c, plan, start, end, budget, noPeriod, len, dayNo, left, ended, future, today, ref, rateFrom: rFrom, rateParts, spent, rate, projected, allowed, pace,
     prim, primTotal: { ...pt, cost: cprValue(prim, pt.spend, pt.results) }, byType, target, baseline, cur, prev, sale, hasOrders, results7, msgs7, resultRate, ownRate,
-    reviewDay, due, review, lastReview, reviews, report: o.reports.find((r) => r.client_id === c.id && r.period_start === start) || null,
+    compare, nextDue, early, reviewDay, due, review, lastReview, reviews, report: o.reports.find((r) => r.client_id === c.id && r.period_start === start) || null,
     points, weeks,
   };
   const funnel = buildFunnel(base), verdict = decide(base, funnel);
   const k = verdict.k;
-  const light: Model["light"] = k === "stop" ? "red"
+  const light: Model["light"] = k === "stop" ? "red" : verdict.fresh ? "green"
     : k === "creative" || k === "audience" || k === "offer" ? (target && cur.cost !== null && cur.cost > target * 1.3 ? "red" : "amber")
     : ["end", "reply", "need", "wait", "cut"].includes(k) || (pace && pace !== "ok") || c.account_status === "grace_period" || noPeriod ? "amber" : "green";
   return { ...base, funnel, verdict, light };
@@ -211,19 +219,23 @@ function buildFunnel(m: Base): FunnelStep[] {
   out.push({ key: "conv", title: "Conversation", ar: "المحادثة", sub: "Clicks that become messages", value: cur.conv, change: conv, goodUp: true, state: st(neg(conv), 0.12, 0.25), fix: "ينقرون ولا يراسلون. وضّح العرض والسعر، وراجع رسالة الترحيب والأسئلة الجاهزة." });
   if (!after) return out;
   const r = m.results7 !== null && m.msgs7 ? m.results7 / m.msgs7 : null, g = m.resultRate, store = m.sale === "order";
-  out.push({ key: "rate", title: store ? "Orders" : "Bookings", ar: store ? "الطلب" : "الحجز", sub: r === null ? (store ? "Messages that become orders" : "Messages that come and book") : `${m.results7} ${store ? "orders" : "came and booked"}, from ${m.msgs7} messages`, value: r, change: null, goal: g, state: r === null ? "none" : r < g * 0.8 ? "bad" : r < g ? "warn" : "ok", fix: store ? "الإعلان أدى دوره والخلل بعد الرسالة. افحص في آخر 20 محادثة: سرعة الرد، والسعر، وهل طُلب من الزبون إتمام الطلب." : "الإعلان أدى دوره والخلل بعد الرسالة. افحص في آخر 20 محادثة: سرعة الرد، والسعر، وهل أُعطي الشخص موعدًا وعنوانًا واضحين." });
+  out.push({ key: "rate", title: store ? "Orders" : "Bookings", ar: store ? "الطلب" : "الحجز", sub: r === null ? (store ? "Messages that become orders" : "Messages that come and book") : `${m.results7} ${store ? "orders" : "came and booked"}, from ${m.msgs7} messages`, value: r, change: null, goal: g, state: r === null || diffDays(m.start, m.ref) + 1 < 3 ? "none" : r < g * 0.8 ? "bad" : r < g ? "warn" : "ok", fix: store ? "الإعلان أدى دوره والخلل بعد الرسالة. افحص في آخر 20 محادثة: سرعة الرد، والسعر، وهل طُلب من الزبون إتمام الطلب." : "الإعلان أدى دوره والخلل بعد الرسالة. افحص في آخر 20 محادثة: سرعة الرد، والسعر، وهل أُعطي الشخص موعدًا وعنوانًا واضحين." });
   return out;
 }
 
 function decide(m: Base, funnel: FunnelStep[]): Verdict {
   const { cur, prev, target } = m, up = ch(cur.cost, prev.cost), st = String(m.c.account_status || "");
   const unit = m.prim === "messages" ? "الرسالة" : m.prim === "reach" ? "ألف وصول" : "النتيجة", p = (x: number) => ltr(Math.round(Math.abs(x) * 100) + "%");
+  const price = m.prim === "messages" ? "Cost per message" : m.prim === "reach" ? "Cost per 1,000" : "Cost per result", tgt = target ? `target ${usd(target)}` : undefined;
+  const costNum: Num = [price, usd(cur.cost), tgt], nowNum: Num = ["Daily spend now", usd(m.rate)], fitNum: Num = ["Daily spend that fits the budget", usd(Math.max(0, m.allowed))];
   if (m.ended && !m.noPeriod) return { k: "end", title: "Period ended", why: `انتهت في ${dm(m.end)}.${ACCOUNT_STOP[st] ? ` ${ACCOUNT_STOP[st]}.` : ""}`, act: m.plan?.goal === "awareness" ? "راجع التقرير. الجمهور صار يعرف العميل، فاجعل هدف الفترة القادمة رسائل أو حجوزات." : "راجع التقرير، ثم ابدأ خطة الفترة القادمة." };
   if (ACCOUNT_STOP[st]) return { k: "stop", title: "Ads stopped", why: ACCOUNT_STOP[st] + ".", act: "عالج الحساب في Meta أولًا. لا فائدة من تعديل الحملات قبل ذلك." };
   if (m.noPeriod) return { k: "end", title: "No period set", why: "لم تُحدد بداية ونهاية لهذا العميل.", act: "ابدأ من Plan." };
   if (m.future) return { k: "future", title: "Not started yet", why: `تبدأ في ${dm(m.start)}.`, act: "جهّز الحملات قبل الموعد." };
   if (m.dayNo > 3 && aggregate(m.c.daily, addDays(m.ref, -2), m.ref).spend < 0.5) return { k: "stop", title: "No spend", why: "لم يُصرف شيء يُذكر في آخر 3 أيام والفترة ما زالت مفتوحة.", act: "افتح Ads Manager: إعلان مرفوض، أو ميزانية منتهية، أو حملة متوقفة." };
-  if (m.budget > 0 && m.left > 0 && m.allowed <= 0) return { k: "cut", title: "Budget used up", why: `صُرف ${usd(m.spent)} من ${usd(m.budget)}، والمتبقي على نهاية الفترة: ${daysAr(m.left)}.`, act: "أوقف الحملات الآن، أو اتفق مع العميل على ميزانية إضافية وحدّثها في Plan." };
+  if (m.budget > 0 && m.left > 0 && m.allowed <= 0) return { k: "cut", title: "Budget used up", why: `صُرف ${usd(m.spent)} من ${usd(m.budget)}، والمتبقي على نهاية الفترة: ${daysAr(m.left)}.`, act: "أوقف الحملات الآن، أو اتفق مع العميل على ميزانية إضافية وحدّثها في Plan.", short: "انتهت الميزانية والفترة ما زالت مفتوحة.", nums: [["Spent", usd(m.spent)], ["Budget", usd(m.budget)], ["Days left", int(m.left)]] };
+  const full = diffDays(m.start, m.ref) + 1;
+  if (full < 3) return { k: "wait", fresh: true, title: "Period just started", why: `بدأت الفترة في ${dm(m.start)}، ولم تكتمل 3 أيام بعد.`, act: `لا تغيّر شيئًا. أول قرار يظهر يوم ${dm(addDays(m.start, 3))}.` };
   if (cur.results < 20 && cur.spend < (target || 1) * 20) return { k: "wait", title: "Wait: not enough data", why: `${int(cur.results)} نتيجة فقط في 7 أيام.`, act: "لا تحكم قبل 20 نتيجة على الأقل، أو صرف ما يعادلها." };
   const good = target === null || (cur.cost !== null && cur.cost <= target * 1.1), rising = up !== null && up > 0.25;
   if (!good || rising) {
@@ -233,22 +245,24 @@ function decide(m: Base, funnel: FunnelStep[]): Verdict {
       title: bad?.key === "cpm" ? "Widen the audience" : bad?.key === "conv" ? "Improve the offer and welcome message" : "Change the video",
       why: `تكلفة ${unit} ${usd(cur.cost)}${target ? ` والهدف ${usd(target)}` : ""}${up !== null ? `، ${up >= 0 ? "ارتفعت" : "انخفضت"} ${p(up)} عن الأسبوع السابق.` : "."}`,
       act: bad ? `الخلل في ${bad.ar}: ${bad.fix}` : "لم تتغير مرحلة واحدة بوضوح. أوقف الإعلان الأغلى وأدخل بديلًا واحدًا.",
+      short: !good ? `تكلفة ${unit} أعلى من الهدف.` : `تكلفة ${unit} ارتفعت عن الأسبوع السابق.`, nums: up === null ? [costNum, nowNum] : [costNum, ["Week before", usd(prev.cost)], ["Change", ltr(`${up >= 0 ? "+" : "-"}${Math.round(Math.abs(up) * 100)}%`)]],
     };
   }
   if (m.prim === "messages" && m.plan?.goal !== "messages") {
-    if (m.results7 === null) return { k: "need", title: m.sale === "order" ? "Enter the orders" : "Enter the bookings", why: `تكلفة الرسالة جيدة: ${usd(cur.cost)}${target ? ` والهدف ${usd(target)}` : ""}.`, act: "إلى أن تدخلها: لا تغيّر شيئًا في الحملات." };
-    if (m.msgs7 && m.results7 / m.msgs7 < m.resultRate * 0.8) return { k: "reply", title: "Review the replies with the client", why: `${int(m.msgs7)} رسالة نتج عنها ${int(m.results7)} ${m.sale === "order" ? "طلبًا" : "حجزًا"}، أي ${p(m.results7 / m.msgs7)} والهدف ${p(m.resultRate)}.`, act: `لا تزد الميزانية. افحص آخر 20 محادثة: سرعة الرد، والسعر، ${m.sale === "order" ? "وهل طُلب من الزبون إتمام الطلب" : "وهل أُعطي الشخص موعدًا وعنوانًا واضحين"}.` };
+    if (m.results7 === null) return { k: "need", title: m.sale === "order" ? "Enter the orders" : "Enter the bookings", why: `تكلفة الرسالة جيدة: ${usd(cur.cost)}${target ? ` والهدف ${usd(target)}` : ""}.`, act: "إلى أن تدخلها: لا تغيّر شيئًا في الحملات.", short: "تكلفة الرسالة جيدة، وينقص رقم واحد لنحكم على النتيجة.", nums: [costNum, ["Messages", int(m.msgs7)]] };
+    if (m.msgs7 && m.results7 / m.msgs7 < m.resultRate * 0.8) return { k: "reply", title: "Review the replies with the client", why: `${int(m.msgs7)} رسالة، و${int(m.results7)} ${m.sale === "order" ? "طلب" : "حجز"}. النسبة ${p(m.results7 / m.msgs7)} والهدف ${p(m.resultRate)}.`, act: `لا تزد الميزانية. افحص آخر 20 محادثة: سرعة الرد، والسعر، ${m.sale === "order" ? "وهل طُلب من الزبون إتمام الطلب" : "وهل أُعطي الشخص موعدًا وعنوانًا واضحين"}.`, short: m.sale === "order" ? "الرسائل جيدة، لكن القليل منها يصبح طلبًا." : "الرسائل جيدة، لكن القليل منها يحضر ويحجز.",
+      nums: [["Messages", int(m.msgs7)], [m.sale === "order" ? "Orders" : "Bookings", int(m.results7)], ["Rate", p(m.results7 / m.msgs7), `goal ${p(m.resultRate)}`]] };
   }
   if (m.pace === "over" && m.left > 2) {
     const early = Math.max(1, Math.round(m.left - (m.allowed * m.left) / m.rate)), extra = Math.ceil((m.projected - m.budget) / 10) * 10;
-    return { k: "cut", title: `Cut spend to $${Math.floor(m.allowed)} a day`, why: `الأداء جيد، لكن الصرف ${usd(m.rate)} يوميًا${m.rateParts.length > 1 ? ` (${m.rateParts.map((p) => `${TYPE_AR[p.t]} ${usd(p.perDay)}`).join("، ")})` : ""}، فتنتهي الميزانية قبل الموعد بنحو ${early === 2 ? "يومين" : daysAr(early)}.`, act: `خفّض ميزانية المجموعة الإعلانية الأغلى تكلفة، أو اطلب من العميل ${usd(extra)} إضافية.` };
+    return { k: "cut", title: `Cut spend to $${Math.floor(m.allowed)} a day`, why: `الأداء جيد، لكن الصرف ${usd(m.rate)} يوميًا${m.rateParts.length > 1 ? ` (${m.rateParts.map((p) => `${TYPE_AR[p.t]} ${usd(p.perDay)}`).join("، ")})` : ""}، فتنتهي الميزانية قبل الموعد بنحو ${early === 2 ? "يومين" : daysAr(early)}.`, act: `خفّض ميزانية المجموعة الإعلانية الأغلى تكلفة، أو اطلب من العميل ${usd(extra)} إضافية.`, short: `الأداء جيد، لكن الميزانية تنتهي قبل الموعد بنحو ${early === 2 ? "يومين" : daysAr(early)}.`, nums: [[nowNum[0], nowNum[1], m.rateParts.length > 1 ? m.rateParts.map((x) => `${TYPE_LABEL[x.t]} ${usd(x.perDay)}`).join(", ") : undefined], fitNum, ["Over the budget at the end", usd(extra)]] };
   }
   const strong = (target !== null && cur.cost !== null && cur.cost <= target * 0.9) || (up !== null && up < -0.1);
   if (strong && m.left > 2 && m.budget > 0) {
-    if (m.rate * 1.2 <= m.allowed * 1.05) return { k: "scale", title: "Raise the budget 20%", why: `تكلفة ${unit} ${usd(cur.cost)}، أفضل من الهدف أو من الأسبوع السابق.`, act: `من ${usd(m.rate)} إلى ${usd(m.rate * 1.2)} يوميًا. الرصيد يسمح حتى ${usd(m.allowed)} يوميًا.` };
-    if (m.allowed < m.rate) return { k: "hold", title: "Keep the spend as it is", why: `الأداء جيد. تصرف ${usd(m.rate)} يوميًا، والمناسب للميزانية ${usd(Math.max(0, m.allowed))}. الفرق بسيط.`, act: "لا ترفع الميزانية ولا تخفّضها." };
+    if (m.rate * 1.2 <= m.allowed * 1.05) return { k: "scale", title: "Raise the budget 20%", why: `تكلفة ${unit} ${usd(cur.cost)}، أفضل من الهدف أو من الأسبوع السابق.`, act: "زد الميزانية 20%، ثم راجع التكلفة بعد 3 أيام.", short: `تكلفة ${unit} ممتازة، والميزانية تسمح بزيادة.`, nums: [costNum, nowNum, ["Raise it to", usd(m.rate * 1.2), `up to ${usd(m.allowed)}`]] };
+    if (m.allowed < m.rate) return { k: "hold", title: "Keep the spend as it is", why: `الأداء جيد. تصرف ${usd(m.rate)} يوميًا، والمناسب للميزانية ${usd(Math.max(0, m.allowed))}. الفرق بسيط.`, act: "لا ترفع الميزانية ولا تخفّضها.", short: "الأداء جيد، والصرف قريب من المناسب للميزانية.", nums: [costNum, nowNum, fitNum] };
   }
-  return { k: "hold", title: "Leave it as it is", why: `الأداء مستقر وتكلفة ${unit} ${usd(cur.cost)} ضمن الهدف.`, act: "اترك الحملات تعمل وراجعها في الموعد القادم." };
+  return { k: "hold", title: "Leave it as it is", why: `الأداء مستقر وتكلفة ${unit} ${usd(cur.cost)} ضمن الهدف.`, act: "اترك الحملات تعمل وراجعها في الموعد القادم.", short: "الأداء مستقر وضمن الهدف.", nums: [costNum, nowNum, ...(m.left > 0 && m.budget > 0 ? [fitNum] : [])] };
 }
 
 export type AdVerdict = { k: "win" | "ok" | "watch" | "stop" | "wait"; t: string };
@@ -325,7 +339,7 @@ export function clientTasks(m: Model): Task[] {
   if (!m.plan) add("plan", 3, "plan", "Enter the plan", "عدد الفيديوهات والبوستات والهدف.", "warn");
   if (k === "stop" || k === "future") return T;
   if (m.pace === "over") add("pace", 2, "track", "Spending too fast", `المتوقع ${usd(m.projected)} من ${usd(m.budget)}.`, "bad");
-  if (!m.review?.choice && (m.due === t || (m.plan && m.due >= m.start))) add("review", m.due === t ? 2 : 3, "decide", `Weekly decision: ${m.verdict.title}`, m.due === t ? "موعده اليوم." : `كان موعده ${DAY_AR[m.reviewDay]}.`, m.light === "red" ? "bad" : "warn");
+  if (!m.verdict.fresh && !m.early && !m.review?.choice && (m.due === t || (m.plan && m.due >= m.start))) add("review", m.due === t ? 2 : 3, "decide", `Weekly decision: ${m.verdict.title}`, m.due === t ? "موعده اليوم." : `كان موعده ${DAY_AR[m.reviewDay]}.`, m.light === "red" ? "bad" : "warn");
   const cp = m.plan && m.points.find((x) => x.day === t || x.day === addDays(t, -1));
   if (cp) add("point" + cp.n, 2, cp.n === m.len ? "report" : "track", `Day ${cp.n} check`, cp.text, "warn");
   if (m.pace === "under") add("pace", 3, "track", "Spending too slowly", `المتوقع ${usd(m.projected)} من ${usd(m.budget)}.`, "warn");
@@ -335,6 +349,6 @@ export function clientTasks(m: Model): Task[] {
 /** Where a step lives: the plan on the client page, everything else on Performance */
 export const stepHref = (id: string, step: Step) => (step === "plan" ? `/clients/${id}` : `/performance?client=${id}&step=${step}`);
 /** The Performance step that matters now */
-export const followStep = (m: Model): Exclude<Step, "plan"> => (m.ended ? "report" : m.noPeriod || m.review?.choice || m.verdict.k === "future" || m.verdict.k === "stop" || m.due !== m.today ? "track" : "decide");
+export const followStep = (m: Model): Exclude<Step, "plan"> => (m.ended ? "report" : m.noPeriod || m.review?.choice || m.verdict.fresh || m.verdict.k === "future" || m.verdict.k === "stop" || m.due !== m.today ? "track" : "decide");
 /** The page to open first for a client */
 export const nextStep = (m: Model): Step => (m.noPeriod || (m.ended && m.report) || (!m.ended && !m.plan) ? "plan" : followStep(m));

@@ -67,7 +67,7 @@ export async function saveReview(i: { clientId: string; bookings: string; choice
   if (!x) return { ok: false, message: "Client not found" };
   const { m } = x;
   // a number already logged belongs to the 7 days it was asked for: saving again keeps them
-  const r = m.review, days = r && r.bookings !== null && b !== null ? { from_day: r.from_day, to_day: r.to_day, msgs: r.msgs, spend: r.spend, cost: r.cost } : { from_day: addDays(m.ref, -6), to_day: m.ref, msgs: m.cur.results, spend: m.cur.spend, cost: m.cur.cost };
+  const r = m.review, days = r && r.bookings !== null && b !== null ? { from_day: r.from_day, to_day: r.to_day, msgs: r.msgs, spend: r.spend, cost: r.cost } : { from_day: m.rateFrom, to_day: m.ref, msgs: m.cur.results, spend: m.cur.spend, cost: m.cur.cost };
   const { error } = await sb.from("client_reviews").upsert({
     client_id: i.clientId, due: m.due, ...days,
     bookings: b, choice: i.choice || null, reason: i.reason.trim().slice(0, 500) || null, verdict: m.verdict.k, updated_at: new Date().toISOString(),

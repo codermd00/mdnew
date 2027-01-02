@@ -483,8 +483,12 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue2);outline-offs
   .bnav a,.bnav button{font-size:9.5px}
 }
 
-/* The decision, read from the right: title, its days, then one labelled line each */
-.vd.dc{text-align:right}.vd.dc h2{text-align:right;margin:0 0 4px}.vd.dc .when{color:var(--t2);font-size:14px}
-.vd.dc dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:0 20px;margin:14px 0 0;font-family:'IBM Plex Sans Arabic','Inter',system-ui,sans-serif}
-.vd.dc dt,.vd.dc dd{margin:0;padding:10px 0;border-top:1px solid var(--border);line-height:1.7}.vd.dc dt{color:var(--t2);font-size:13px;font-family:'Inter',system-ui,sans-serif;padding-top:12px}.vd.dc dd{font-size:15.5px}
-@media(max-width:760px){.vd.dc{padding:16px}.vd.dc h2{font-size:22px}.vd.dc dl{grid-template-columns:minmax(0,1fr)}.vd.dc dt{padding:10px 0 0}.vd.dc dd{border:0;padding:0 0 10px}}
+/* The decision: numbers on the left, the explanation beside them */
+.fs{border-bottom:0;padding:9px 0}
+.dc{margin-bottom:14px}.dc .fs{grid-template-columns:minmax(0,1fr) auto}.dc .fs.hd{padding:0 0 10px}.dc .hd h2{font-size:22px;font-weight:700;line-height:1.35;margin:0}.dc .fs>span:not(.chip){font-size:18px}
+.dc .bd{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;align-items:start}
+.dc .say{text-align:right;background:var(--surface2);border-radius:12px;padding:14px 18px;font-size:15.5px;line-height:1.8}.dc .say b{display:block;font-weight:600}
+.dc .ft{display:flex;flex-wrap:wrap;gap:2px 22px;margin-top:14px;font-size:13.5px;color:var(--t2);font-family:'IBM Plex Sans Arabic','Inter',system-ui,sans-serif}
+@media(max-width:760px){.dc .bd{grid-template-columns:minmax(0,1fr);gap:8px}}
+.kl{display:grid;gap:3px}.kl a{display:flex;justify-content:space-between;gap:10px;color:inherit}.kl a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.kl a small{color:var(--t3);white-space:nowrap}.kl a:hover span{color:var(--blue2)}
+@media(max-width:760px){.kl a{display:block;padding:2px 0}.kl a small{display:block}}

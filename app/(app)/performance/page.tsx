@@ -53,7 +53,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   return (
     <>
       {title(m.noPeriod ? "No period set" : `${m.start} → ${m.end}${m.ended ? " · Ended" : m.future ? " · Not started" : ` · Day ${m.dayNo} of ${m.len}`}`)}
-      <ClientSteps id={c.id} on={step} notes={{ track: m.ended ? "Ended" : m.noPeriod ? "" : `Day ${m.dayNo}`, decide: m.ended || m.noPeriod ? "" : m.review?.choice ? "Done" : m.due === m.today ? "Today" : "Weekly", report: m.report ? "Saved" : m.ended ? "Needed" : "End of period" }} />
+      <ClientSteps id={c.id} on={step} notes={{ track: m.ended ? "Ended" : m.noPeriod ? "" : `Day ${m.dayNo}`, decide: m.ended || m.noPeriod ? "" : m.review?.choice ? "Done" : m.verdict.fresh ? `From ${dm(addDays(m.start, 3))}` : m.due === m.today ? "Today" : "Weekly", report: m.report ? "Saved" : m.ended ? "Needed" : "End of period" }} />
       {!ready && <div className="fnd bad" style={{ marginBottom: 14 }}><b>Run sql/030_plans.sql in Supabase</b></div>}
       {step === "track" ? <TrackPart m={m} sb={sb} data={await loadCampaigns(sb, c, m.noPeriod ? null : m.start, m.noPeriod ? null : m.end, m.today, false)} /> : step === "decide" ? <DecidePart m={m} budgets={await loadBudgets(sb, m)} /> : <ReportPart m={m} past={past} c={c} />}
     </>
@@ -84,7 +84,7 @@ async function loadBudgets(sb: ReturnType<typeof createServerSupabase>, m: Model
 /** No client picked yet: who to follow, the week's open decisions first */
 async function AllClients({ sb }: { sb: ReturnType<typeof createServerSupabase> }) {
   const { models } = await loadModels(sb);
-  const rank = { red: 0, amber: 1, green: 2 } as const, wait = (m: Model) => !m.ended && !m.noPeriod && !m.review?.choice && m.due === m.today;
+  const rank = { red: 0, amber: 1, green: 2 } as const, wait = (m: Model) => !m.ended && !m.noPeriod && !m.verdict.fresh && !m.review?.choice && m.due === m.today;
   // the same first task as on Overview; the plan itself belongs to the client page
   const view = (m: Model) => { const t = clientTasks(m).find((x) => x.step !== "plan"); return { title: t?.title || (m.ended ? "Report saved" : m.verdict.title), step: t?.step || followStep(m), light: t?.tone === "bad" ? "red" as const : m.light }; };
   const list = [...models].sort((a, b) => Number(a.ended || a.noPeriod) - Number(b.ended || b.noPeriod) || Number(wait(b)) - Number(wait(a)) || rank[view(a).light] - rank[view(b).light] || b.budget - a.budget);
@@ -173,23 +173,26 @@ async function TrackPart({ m, sb, data }: { m: Model; sb: ReturnType<typeof crea
 const DAY_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
 function DecidePart({ m, budgets }: { m: Model; budgets: BudgetItem[] }) {
-  const v = m.verdict, tone = m.light === "red" ? "bad" : m.light === "amber" ? "warn" : "ok", L = m.lastReview;
-  const eff = L?.cost && m.cur.cost ? m.cur.cost / Number(L.cost) - 1 : null, log = m.reviews.filter((r) => r.choice), idle = m.ended || m.noPeriod, n7 = diffDays(m.rateFrom, m.ref) + 1;
+  const v = m.verdict, tone = v.k === "wait" ? "" : m.light === "red" ? "bad" : m.light === "amber" ? "warn" : "ok", L = m.lastReview;
+  const eff = L?.cost && m.cur.cost ? m.cur.cost / Number(L.cost) - 1 : null, log = m.reviews.filter((r) => r.choice && r.due >= m.start), idle = m.ended || m.noPeriod,
+    ask = m.review?.bookings != null ? { from: m.review.from_day, to: m.review.to_day } : { from: m.rateFrom, to: m.ref };
   const ST = { bad: "Problem", warn: "Weak", ok: "Healthy", none: "No data" } as const;
   return (
     <>
-      <div className={`vd dc ${tone}`} dir="rtl">
-        <h2 dir="ltr">{v.title}</h2>
-        {!idle && <div className="when">محسوب على {n7 === 7 ? "آخر 7 أيام كاملة" : n7 === 1 ? "يوم واحد كامل" : n7 === 2 ? "يومين كاملين" : <>آخر <bdi>{n7}</bdi> {n7 > 10 ? "يومًا كاملًا" : "أيام كاملة"}</>}: {n7 === 1 ? dm(m.ref) : <>من {dm(m.rateFrom)} إلى {dm(m.ref)}</>}</div>}
-        <dl>
-          <dt>Why</dt><dd>{v.why}</dd>
-          <dt>What to do</dt><dd><b>{v.act}</b></dd>
-          {!idle && <><dt>Review</dt><dd>{m.review?.choice ? <>حفظت قرار هذا الأسبوع: <bdi>{choiceText(m.review.choice)}</bdi>. القادمة {DAY_AR[m.reviewDay]} {dm(addDays(m.due, 7))}.</>
-            : m.due === m.today ? <>موعدها اليوم. نفّذ القرار ثم احفظه من الأسفل.</>
-            : m.due >= m.start ? <>لم تحفظ قرار {DAY_AR[m.reviewDay]} {dm(m.due)} بعد. القادمة {dm(addDays(m.due, 7))}.</>
-            : <>أول مراجعة {DAY_AR[m.reviewDay]} {dm(addDays(m.due, 7))}.</>}</dd></>}
-          {L && <><dt>Last decision</dt><dd><bdi>{choiceText(L.choice)}</bdi> في {dm(L.due)}{eff === null ? "." : Math.abs(eff) <= 0.05 ? "، والتكلفة لم تتغير بعده." : <>، والتكلفة بعده {eff < 0 ? "انخفضت" : "ارتفعت"} <bdi>{Math.round(Math.abs(eff) * 100)}%</bdi>.</>}</dd></>}
-        </dl>
+      <div className="panel dc">
+        <div className="fs hd"><div><h2>{v.title}</h2></div><span className={`chip sm ${tone || "mute"}`}>{v.k === "wait" ? "Wait" : idle ? "Status" : tone === "bad" ? "Problem" : tone === "warn" ? "Needs action" : "Healthy"}</span></div>
+        <div className={v.nums ? "bd" : ""}>
+        {v.nums && <div>{v.nums.map(([l, x, n]) => <div className="fs" key={l}><div><b>{l}</b>{n && <small>{n}</small>}</div><span>{x}</span></div>)}</div>}
+        <div className="say ar" dir="rtl">{v.short || v.why}<b>{v.act}</b></div>
+        </div>
+        {!idle && !v.fresh && <div className="ft" dir="rtl">
+          {v.nums && <span>{["reply", "need"].includes(v.k) ? (m.hasOrders ? <>الأرقام من بداية الفترة {dm(m.start)} حتى اليوم، مثل صفحة CRM.</> : <>الأرقام من {dm(ask.from)} إلى {dm(ask.to)}.</>) : <>الأرقام من {dm(m.rateFrom)} إلى {dm(m.ref)}.</>}</span>}
+          <span>{m.review?.choice ? <>حفظت قرار هذا الأسبوع: <bdi>{choiceText(m.review.choice)}</bdi>. المراجعة القادمة {DAY_AR[m.reviewDay]} {dm(m.nextDue)}.</>
+            : m.due === m.today && !m.early ? <>المراجعة اليوم.</>
+            : !m.early ? <>لم تحفظ قرار {DAY_AR[m.reviewDay]} {dm(m.due)} بعد. المراجعة القادمة {dm(m.nextDue)}.</>
+            : <>أول مراجعة {DAY_AR[m.reviewDay]} {dm(m.nextDue)}.</>}</span>
+          {L && <span>آخر قرار ({dm(L.due)}): <bdi>{choiceText(L.choice)}</bdi>{eff === null ? "." : Math.abs(eff) <= 0.05 ? "، والتكلفة لم تتغير بعده." : <>، والتكلفة بعده {eff < 0 ? "انخفضت" : "ارتفعت"} <bdi>{Math.round(Math.abs(eff) * 100)}%</bdi>.</>}</span>}
+        </div>}
       </div>
       {budgets.some((b) => b.next !== b.now) && (
         <div className="panel" style={{ marginBottom: 14 }}>
@@ -204,18 +207,18 @@ function DecidePart({ m, budgets }: { m: Model; budgets: BudgetItem[] }) {
       <div className="two">
         <div className="panel">
           <h3>Where is the problem?</h3>
-          <div className="sub">Last 7 full days (to {m.ref}) against the 7 before</div>
+          <div className="sub">{dm(m.rateFrom)} → {dm(m.ref)}{m.compare ? ", against the days before in this period" : ". The comparison starts in the second week"}</div>
           {m.funnel.map((f) => (
             <div className={`fs ${f.state}`} key={f.key}>
               <div><b>{f.title}</b><small>{f.sub}</small></div>
               <span>{f.value === null ? "—" : f.money ? "$" + f.value.toFixed(2) : (f.value * 100).toFixed(f.value < 0.1 ? 1 : 0) + "%"} {f.goal ? <small>goal {Math.round(f.goal * 100)}%</small> : <Change v={f.change} goodUp={f.goodUp} />}</span>
-              <span className={`chip sm ${f.state === "none" ? "mute" : f.state}`}>{ST[f.state]}</span>
+              <span className={`chip sm ${f.state === "none" ? "mute" : f.state}`}>{v.fresh ? "Wait" : ST[f.state]}</span>
               {(f.state === "bad" || f.state === "warn") && <p className="ar" dir="rtl">{f.fix}</p>}
             </div>
           ))}
         </div>
         <div className="col">
-          {idle ? null : <ReviewForm key={m.due} clientId={m.c.id} ask={m.prim === "messages" && !m.hasOrders && m.plan?.goal !== "messages" ? { store: m.sale === "order", msgs: m.msgs7, goal: m.resultRate, from: dm(m.review?.bookings != null ? m.review.from_day : addDays(m.ref, -6)), to: dm(m.review?.bookings != null ? m.review.to_day : m.ref) } : null} initial={{ bookings: m.review?.bookings != null ? String(m.review.bookings) : "", choice: m.review?.choice || "", reason: m.review?.reason || "" }} />}
+          {idle ? null : <ReviewForm key={m.due} clientId={m.c.id} ask={m.prim === "messages" && !m.hasOrders && m.plan?.goal !== "messages" && m.start <= m.ref ? { store: m.sale === "order", msgs: m.msgs7, goal: m.resultRate, from: dm(ask.from), to: dm(ask.to) } : null} initial={{ bookings: m.review?.bookings != null ? String(m.review.bookings) : "", choice: m.review?.choice || "", reason: m.review?.reason || "" }} />}
           {!m.noPeriod && <AdsJudge clientId={m.c.id} target={m.target} type={m.prim} />}
         </div>
       </div>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, todayStr } from "@/lib/dates";
 import { loadModels } from "@/lib/plan-data";
-import { clientTasks, nextStep, stepHref } from "@/lib/plan";
+import { clientTasks, dm, nextStep, stepHref } from "@/lib/plan";
 import NewsStrip, { type NewsItem } from "@/components/NewsStrip";
 import ContactDue, { type DueClient } from "@/components/ContactDue";
 import DataHealth from "@/components/DataHealth";
@@ -61,9 +61,10 @@ export default async function OverviewPage() {
   add(rdy.count, "post ready, not promoted", "posts ready, not promoted", "mute", "/content");
 
   const open = models.filter((m) => !m.ended && !m.noPeriod), urgent = rows.filter((r) => r.tone === "bad").length;
-  const spent = open.reduce((s, m) => s + m.spent, 0), budget = open.reduce((s, m) => s + m.budget, 0);
-  const wk = models.reduce((s, m) => s + m.c.daily.filter((d) => d.type === "messages" && d.day >= addDays(today, -7) && d.day < today).reduce((q, d) => q + d.results, 0), 0);
-  const wkBefore = models.reduce((s, m) => s + m.c.daily.filter((d) => d.type === "messages" && d.day >= addDays(today, -14) && d.day < addDays(today, -7)).reduce((q, d) => q + d.results, 0), 0);
+  // two lists that lead to an action: accounts Meta may stop, and periods to renew
+  const PAY: Record<string, string> = { unsettled: "Unpaid balance", grace_period: "Pay soon", disabled: "Disabled" };
+  const pay = models.filter((m) => PAY[String(m.c.account_status || "")]).sort((a, b) => Number(a.ended || a.noPeriod) - Number(b.ended || b.noPeriod) || a.c.name.localeCompare(b.c.name));
+  const ending = open.filter((m) => m.end <= addDays(today, 7)).sort((a, b) => (a.end < b.end ? -1 : 1));
   const pulse: PulseRow[] = models.map((m) => ({ id: m.c.id, name: m.c.name, light: m.light, star: !!m.c.priority, pct: m.budget ? Math.min(100, (m.spent / m.budget) * 100) : 0, time: m.len && !m.noPeriod ? Math.min(100, (m.dayNo / m.len) * 100) : 0, sub: m.noPeriod ? "No period" : m.ended ? "Ended" : `${money(m.spent)} / ${money(m.budget)} · ${m.left}d left`, ended: m.ended || m.noPeriod, href: stepHref(m.c.id, nextStep(m)) }));
 
   return (
@@ -80,8 +81,10 @@ export default async function OverviewPage() {
           <div className="kpis k4">
             <div className="kpi"><div className="l">Need action now</div><div className="v" style={urgent ? { color: "var(--red)" } : undefined}>{urgent}</div><div className="n">of {models.length} clients</div></div>
             <div className="kpi"><div className="l">Open periods</div><div className="v">{open.length}</div><div className="n">{models.length - open.length} ended</div></div>
-            <div className="kpi"><div className="l">Spent in open periods</div><div className="v">{money(spent)} <small>/ {money(budget)}</small></div><div className="bar"><i style={{ width: `${budget ? Math.min(100, (spent / budget) * 100) : 0}%` }} /></div></div>
-            <div className="kpi"><div className="l">Messages, last 7 days</div><div className="v">{wk.toLocaleString("en-US")}</div><div className="n">{wkBefore ? <><b style={{ color: wk >= wkBefore ? "var(--green)" : "var(--red)" }}>{wk >= wkBefore ? "▲" : "▼"} {Math.round(Math.abs(wk / wkBefore - 1) * 100)}%</b> from the week before</> : ""}</div></div>
+            <div className="kpi"><div className="l">Payment problem</div><div className="v" style={pay.length ? { color: "var(--red)" } : undefined}>{pay.length}</div>
+              <div className="n kl">{pay.length ? <>{pay.slice(0, 3).map((m) => <Link key={m.c.id} href={`/clients/${m.c.id}`}><span dir="auto">{m.c.name}</span><small>{PAY[String(m.c.account_status)]}</small></Link>)}{pay.length > 3 && <Link href="/clients"><small>+{pay.length - 3} more</small></Link>}</> : "All accounts are fine"}</div></div>
+            <div className="kpi"><div className="l">Ending within 7 days</div><div className="v">{ending.length}</div>
+              <div className="n kl">{ending.length ? <>{ending.slice(0, 3).map((m) => <Link key={m.c.id} href={`/performance?client=${m.c.id}&step=track`}><span dir="auto">{m.c.name}</span><small>{dm(m.end)}</small></Link>)}{ending.length > 3 && <Link href="/clients"><small>+{ending.length - 3} more</small></Link>}</> : "None"}</div></div>
           </div>
           {news.length > 0 && <NewsStrip items={news} />}
           <div className="pgrid">
